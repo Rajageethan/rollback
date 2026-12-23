@@ -1,9 +1,8 @@
-"""The Investigator, with fake replies from GitHub and Claude. No test calls the real ones."""
+"""The Investigator, with fake replies from GitHub and the LLM. No test calls the real ones."""
 
 import json
 import threading
 from datetime import UTC, datetime, timedelta
-from functools import partial
 
 import httpx2
 import pytest
@@ -63,7 +62,7 @@ class FakeGitHub:
         return httpx2.Response(200, json=reply)
 
 
-class FakeClaude:
+class FakeLLM:
     """Gives the prepared replies in order, and remembers what it was sent."""
 
     def __init__(self):
@@ -72,7 +71,8 @@ class FakeClaude:
         self.during_call = lambda: None
 
     def __call__(self, request):
-        assert str(request.url) == "https://bedrock.test/anthropic/v1/messages"
+        assert str(request.url) == "https://bedrock.test/v1/chat/completions"
+        assert request.headers["Authorization"] == "Bearer test"
         self.sent.append(json.loads(request.content))
         self.during_call()
         reply = self.replies.pop(0)
@@ -86,29 +86,20 @@ class FakeClaude:
 
 
 def answer(commit, reason="It reads a field that does not exist.", **changes):
-    return claude_says(json.dumps({"commit": commit, "reason": reason}), **changes)
+    return llm_says(json.dumps({"commit": commit, "reason": reason}), **changes)
 
 
-def claude_says(text, stop_reason="end_turn"):
+def llm_says(text, stopped="stop", refusal=None):
+    message = {"role": "assistant", "content": text, "refusal": refusal}
     reply = {
-        "id": "msg_1",
-        "type": "message",
-        "role": "assistant",
-        "model": "test-model",
-        "content": [
-            {"type": "thinking", "thinking": "", "signature": "x"},
-            {"type": "text", "text": text},
-        ],
-        "stop_reason": stop_reason,
-        "stop_sequence": None,
-        "usage": {"input_tokens": 900, "output_tokens": 70},
+        "choices": [{"index": 0, "message": message, "finish_reason": stopped}],
+        "usage": {"prompt_tokens": 900, "completion_tokens": 70},
     }
     return httpx2.Response(200, json=reply)
 
 
-def claude_error(status):
-    error = {"type": "error", "error": {"type": "api_error", "message": "no"}}
-    return httpx2.Response(status, json=error)
+def llm_error(status):
+    return httpx2.Response(status, json={"error": {"message": "no access"}})
 
 
 @pytest.fixture
@@ -120,19 +111,17 @@ def fake_github(monkeypatch):
 
 
 @pytest.fixture
-def claude(monkeypatch):
-    fake = FakeClaude()
-    client = httpx2.Client(transport=httpx2.MockTransport(fake))
-    real = llm.anthropic.Anthropic
-    monkeypatch.setattr(llm.anthropic, "Anthropic", partial(real, http_client=client))
+def fake_llm(monkeypatch):
+    fake = FakeLLM()
+    monkeypatch.setattr(llm, "client", httpx2.Client(transport=httpx2.MockTransport(fake)))
     return fake
 
 
 @pytest.fixture
-def incident(shops, fake_github, claude, monkeypatch):
+def incident(shops, fake_github, fake_llm, monkeypatch):
     """v2 failed and visitors are back on v1."""
     monkeypatch.setattr(settings, "llm_model", "test-model")
-    monkeypatch.setattr(settings, "llm_base_url", "https://bedrock.test/anthropic")
+    monkeypatch.setattr(settings, "llm_base_url", "https://bedrock.test/v1")
     monkeypatch.setattr(settings, "llm_api_key", "test")
     monkeypatch.setattr(settings, "github_repo", "me/shop")
     old = db.start_deployment("v1")
@@ -150,7 +139,7 @@ def investigate():
     return db.get_incident(1)
 
 
-def test_names_the_commit_and_saves_the_step(incident, claude):
+def test_names_the_commit_and_saves_the_step(incident, fake_llm):
     result = investigate()
     assert result["cause_commit"] == "bbb"
     assert result["status"] == "needs_owner"
@@ -159,45 +148,47 @@ def test_names_the_commit_and_saves_the_step(incident, claude):
 
     [step] = db.list_steps(1)
     assert step["agent"] == "investigator"
-    assert step["input"] == claude.text
+    assert step["input"] == fake_llm.text
     assert json.loads(step["output"])["reason"] == "It reads a field that does not exist."
     assert (step["tokens_in"], step["tokens_out"], step["error"]) == (900, 70, None)
 
 
-def test_claude_gets_the_error_and_every_commit(incident, claude):
+def test_llm_gets_the_error_and_every_commit(incident, fake_llm):
     investigate()
     for expected in ("KeyError: 'cost'", "Message of aaa", "+harmless", "+price = item['cost']"):
-        assert expected in claude.text
-    schema = claude.sent[0]["output_config"]["format"]["schema"]
-    assert schema["properties"]["commit"]["enum"] == ["aaa", "bbb", "none"]
-    assert claude.sent[0]["max_tokens"] == 8000
+        assert expected in fake_llm.text
+    answer_format = fake_llm.sent[0]["response_format"]["json_schema"]
+    assert answer_format["strict"] is True
+    assert answer_format["schema"]["properties"]["commit"]["enum"] == ["aaa", "bbb", "none"]
+    assert answer_format["schema"]["additionalProperties"] is False
+    assert fake_llm.sent[0]["max_completion_tokens"] == 8000
 
 
-def test_only_shop_changes_are_sent(incident, fake_github, claude):
+def test_only_shop_changes_are_sent(incident, fake_github, fake_llm):
     fake_github.commits["bbb"] |= {"bugs/01.md": "THE ANSWER", "docs/x.md": "NOTES"}
     fake_github.commits["ccc"] = {"bugs/02.md": "ANOTHER ANSWER"}
     fake_github.commits["ddd"] = {"shop/app/main.py": "+MERGED TWICE"}
     fake_github.merges.add("ddd")
     investigate()
-    assert "+price = item['cost']" in claude.text
+    assert "+price = item['cost']" in fake_llm.text
     for hidden in ("ANSWER", "NOTES", "bugs/", "docs/", "ccc", "MERGED TWICE", "older-than-v1"):
-        assert hidden not in claude.text
+        assert hidden not in fake_llm.text
 
 
-def test_long_text_is_cut(incident, fake_github, claude):
+def test_long_text_is_cut(incident, fake_github, fake_llm):
     fake_github.commits["aaa"] = {"shop/app/main.py": "x" * 5000 + "END OF CHANGE"}
     with db.connect() as conn:
         conn.execute("UPDATE incidents SET error = ?", ["START " + "y" * 5000 + " KeyError"])
     investigate()
-    assert "END OF CHANGE" not in claude.text
-    assert "more characters]" in claude.text
-    assert "START" not in claude.text
-    assert "y KeyError" in claude.text
+    assert "END OF CHANGE" not in fake_llm.text
+    assert "more characters]" in fake_llm.text
+    assert "START" not in fake_llm.text
+    assert "y KeyError" in fake_llm.text
 
 
-@pytest.mark.parametrize("reply", [claude_says("not json"), answer("zzz"), answer("bb")])
-def test_bad_answer_uses_the_spare_call(incident, claude, reply):
-    claude.replies = [reply, answer("bbb")]
+@pytest.mark.parametrize("reply", [llm_says("not json"), answer("zzz"), answer("bb")])
+def test_bad_answer_uses_the_spare_call(incident, fake_llm, reply):
+    fake_llm.replies = [reply, answer("bbb")]
     result = investigate()
     assert result["cause_commit"] == "bbb"
     assert result["llm_calls"] == 2
@@ -207,37 +198,39 @@ def test_bad_answer_uses_the_spare_call(incident, claude, reply):
     assert second["error"] is None
 
 
-def test_two_bad_answers_go_to_the_owner(incident, claude):
-    claude.replies = [claude_says('{"commit": "bb', stop_reason="max_tokens"), answer("zzz")]
+def test_two_bad_answers_go_to_the_owner(incident, fake_llm):
+    fake_llm.replies = [llm_says('{"commit": "bb', stopped="length"), answer("zzz")]
     result = investigate()
     assert result["status"] == "needs_owner"
     assert result["cause_commit"] is None
     assert "limit of 2 LLM calls" in result["reason"]
-    assert "max_tokens" in db.list_steps(1)[0]["error"]
-    assert len(claude.sent) == 2
+    assert "length" in db.list_steps(1)[0]["error"]
+    assert len(fake_llm.sent) == 2
 
 
 @pytest.mark.parametrize(
     ("reply", "note"),
     [
-        (claude_error(529), "The LLM call failed"),
-        (claude_error(500), "The LLM call failed"),
-        (claude_error(401), "The LLM call failed"),
+        (llm_error(529), "The LLM call failed"),
+        (llm_error(500), "The LLM call failed"),
+        (llm_error(401), "The LLM call failed: 401"),
+        (llm_error(403), "no access"),
         (httpx2.ReadTimeout("slow"), "The LLM call failed"),
         (httpx2.ConnectError("down"), "The LLM call failed"),
-        (claude_says("", stop_reason="refusal"), "refused"),
+        (llm_says("", stopped="content_filter"), "refused"),
+        (llm_says(None, refusal="I can't help with that."), "refused"),
         (answer("none", "The shop's disk is full."), "The shop's disk is full."),
     ],
 )
-def test_one_call_then_the_owner(incident, claude, reply, note):
-    """One request each also proves that the package's own retries are off."""
-    claude.replies = [reply]
+def test_one_call_then_the_owner(incident, fake_llm, reply, note):
+    """One request each also proves that a failed call is never retried."""
+    fake_llm.replies = [reply]
     result = investigate()
     assert result["status"] == "needs_owner"
     assert result["cause_commit"] is None
     assert note in result["reason"]
     assert result["reason"].startswith("5 of 5 failed. ")
-    assert len(claude.sent) == result["llm_calls"] == len(db.list_steps(1)) == 1
+    assert len(fake_llm.sent) == result["llm_calls"] == len(db.list_steps(1)) == 1
 
 
 def github_is_down(fake):
@@ -270,18 +263,20 @@ def twenty_one_commits(fake):
         (twenty_one_commits, "21 commits changed the shop", 2),
     ],
 )
-def test_no_call_without_a_usable_list(incident, fake_github, claude, problem, note, github_calls):
+def test_no_call_without_a_usable_list(
+    incident, fake_github, fake_llm, problem, note, github_calls
+):
     problem(fake_github)
     result = investigate()
     assert result["status"] == "needs_owner"
     assert note in result["reason"]
-    assert result["llm_calls"] == len(claude.sent) == 0
+    assert result["llm_calls"] == len(fake_llm.sent) == 0
     assert len(fake_github.paths) == github_calls
 
 
-def test_twenty_commits_are_allowed(incident, fake_github, claude):
+def test_twenty_commits_are_allowed(incident, fake_github, fake_llm):
     fake_github.commits = {f"c{n}": {"shop/app/main.py": "+x"} for n in range(20)}
-    claude.replies = [answer("c19")]
+    fake_llm.replies = [answer("c19")]
     assert investigate()["cause_commit"] == "c19"
 
 
@@ -292,12 +287,12 @@ def test_github_gets_one_retry(incident, fake_github, first_reply):
 
 
 @pytest.mark.parametrize("name", ["llm_model", "llm_base_url", "llm_api_key", "github_repo"])
-def test_empty_settings_make_no_call(incident, fake_github, claude, monkeypatch, name):
+def test_empty_settings_make_no_call(incident, fake_github, fake_llm, monkeypatch, name):
     monkeypatch.setattr(settings, name, "")
     result = investigate()
     assert result["status"] == "needs_owner"
     assert name.upper() in result["reason"]
-    assert claude.sent == fake_github.paths == []
+    assert fake_llm.sent == fake_github.paths == []
 
 
 def test_unexpected_crash_goes_to_the_owner(incident, monkeypatch):
@@ -307,18 +302,18 @@ def test_unexpected_crash_goes_to_the_owner(incident, monkeypatch):
     assert "The Investigator crashed" in result["reason"]
 
 
-def test_call_is_saved_before_it_is_sent(incident, claude):
+def test_call_is_saved_before_it_is_sent(incident, fake_llm):
     seen = []
-    claude.during_call = lambda: seen.append((db.get_incident(1)["llm_calls"], db.list_steps(1)))
+    fake_llm.during_call = lambda: seen.append((db.get_incident(1)["llm_calls"], db.list_steps(1)))
     investigate()
     [(calls, [step])] = seen
     assert calls == 1
-    assert step["input"] == claude.text
+    assert step["input"] == fake_llm.text
     assert step["output"] is None
 
 
-def test_incident_closed_during_a_call_stays_closed(incident, claude):
-    claude.during_call = lambda: db.close_incident(1, NOW)
+def test_incident_closed_during_a_call_stays_closed(incident, fake_llm):
+    fake_llm.during_call = lambda: db.close_incident(1, NOW)
     result = investigate()
     assert result["status"] == "closed"
     assert result["cause_commit"] is None
@@ -326,34 +321,34 @@ def test_incident_closed_during_a_call_stays_closed(incident, claude):
     assert "bbb" in db.list_steps(1)[0]["output"]
 
 
-def test_no_spare_call_after_the_incident_is_closed(incident, claude):
-    claude.replies = [claude_says("not json"), answer("bbb")]
-    claude.during_call = lambda: db.close_incident(1, NOW)
+def test_no_spare_call_after_the_incident_is_closed(incident, fake_llm):
+    fake_llm.replies = [llm_says("not json"), answer("bbb")]
+    fake_llm.during_call = lambda: db.close_incident(1, NOW)
     investigate()
-    assert len(claude.sent) == 1
+    assert len(fake_llm.sent) == 1
 
 
-def test_old_version_failing_during_a_call_wins(incident, claude):
-    claude.during_call = lambda: db.call_owner(1, "The last good version then failed too")
+def test_old_version_failing_during_a_call_wins(incident, fake_llm):
+    fake_llm.during_call = lambda: db.call_owner(1, "The last good version then failed too")
     result = investigate()
     assert result["cause_commit"] is None
     assert result["reason"] == "5 of 5 failed. The last good version then failed too"
 
 
-def test_restarts_during_calls_do_not_reset_the_limit(incident, claude):
+def test_restarts_during_calls_do_not_reset_the_limit(incident, fake_llm):
     """A restart looks like this: the call was counted, but nothing was saved after it."""
     db.start_step(1, "investigator", "text", llm.MAX_CALLS, NOW)
     assert investigate()["cause_commit"] == "bbb"
-    assert len(claude.sent) == 1
+    assert len(fake_llm.sent) == 1
 
 
-def test_second_restart_goes_to_the_owner(incident, claude):
+def test_second_restart_goes_to_the_owner(incident, fake_llm):
     for _ in range(2):
         db.start_step(1, "investigator", "text", llm.MAX_CALLS, NOW)
     result = investigate()
     assert result["status"] == "needs_owner"
     assert "limit of 2 LLM calls" in result["reason"]
-    assert claude.sent == []
+    assert fake_llm.sent == []
 
 
 def run_loop_until(condition, monkeypatch):
@@ -373,14 +368,14 @@ def run_loop_until(condition, monkeypatch):
         thread.join(5)
 
 
-def test_loop_picks_up_the_incident_once(incident, claude, monkeypatch):
+def test_loop_picks_up_the_incident_once(incident, fake_llm, monkeypatch):
     run_loop_until(lambda: db.get_incident(1)["status"] == "needs_owner", monkeypatch)
     assert db.get_incident(1)["cause_commit"] == "bbb"
-    assert len(claude.sent) == 1
+    assert len(fake_llm.sent) == 1
 
 
 def test_loop_leaves_an_incident_without_a_rollback_alone(
-    incident, claude, fake_github, monkeypatch
+    incident, fake_llm, fake_github, monkeypatch
 ):
     db.close_incident(1, NOW)
     db.open_incident(db.live_deployment(), "late failure", "error", NOW, NOW)
@@ -388,7 +383,7 @@ def test_loop_leaves_an_incident_without_a_rollback_alone(
     real = db.get_open_incident
     monkeypatch.setattr(db, "get_open_incident", lambda: passes.append(1) or real())
     run_loop_until(lambda: len(passes) >= 3, monkeypatch)
-    assert claude.sent == fake_github.paths == []
+    assert fake_llm.sent == fake_github.paths == []
     assert db.get_incident(2)["reason"] == "late failure"
 
 
@@ -401,15 +396,17 @@ def test_loop_survives_a_crash(incident, monkeypatch):
     run_loop_until(lambda: db.get_incident(1)["cause_commit"] == "bbb", monkeypatch)
 
 
-def test_stuck_call_does_not_stop_the_next_rollback(incident, shops, claude, monkeypatch, tmp_path):
-    """The owner closes the incident while Claude is silent, and the next release fails too."""
+def test_stuck_call_does_not_stop_the_next_rollback(
+    incident, shops, fake_llm, monkeypatch, tmp_path
+):
+    """The owner closes the incident while the LLM is silent, and the next release fails too."""
     in_call, release = threading.Event(), threading.Event()
 
     def get_stuck():
         in_call.set()
         release.wait(5)
 
-    claude.during_call = get_stuck
+    fake_llm.during_call = get_stuck
 
     def next_release_is_rolled_back():
         assert in_call.wait(5)

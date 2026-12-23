@@ -1,7 +1,7 @@
 # 3: Investigator agent
 
-**Status:** approved by the owner and built, 23 December 2026. The checks with real calls are not
-done yet
+**Status:** approved by the owner and built, 23 December 2026. All checks
+passed, with Grok 4.3 instead of Claude (see `docs/context.md`)
 
 ## Goal
 
@@ -38,8 +38,8 @@ A new thread looks every 2 seconds for an open incident with the status `investi
 1. Ask GitHub for the commits after the last good version, up to the failing version, and for
    the commits that changed `shop/`. Keep the ones on both lists, without merge commits, because
    those repeat other commits. Then get the code changes of each, keeping only files in `shop/`.
-2. Send Claude the error and those commits: ID, message and code changes.
-3. Claude returns a `commit` and a `reason`, in a fixed format. It can answer `none` if none
+2. Send the LLM the error and those commits: ID, message and code changes.
+3. It returns a `commit` and a `reason`, in a fixed format. It can answer `none` if none
    of them explains the error.
 4. Plain code checks that the commit is on the list.
 5. Save the commit in the incident and set it to `needs_owner`. The Fixer takes over from here
@@ -60,12 +60,12 @@ Visitors were already moved to the old version before any of this starts.
 | Thinking effort | Medium | Picking from a short list is a small job, and thinking costs money |
 
 The call is counted and saved **before** it is sent, so a crash or restart can't get around the
-limit. The Anthropic package normally retries failed calls by itself. We turn that off, because
-those retries would not be counted.
+limit. A failed call is not retried.
 
-**Cost, estimated from Anthropic's list price**
+**Cost, at AWS's price for Grok 4.3**
 
-About $0.05 for a normal incident. The most the limits allow is about $0.25.
+The real check used 1,586 tokens in and 855 out, about $0.004. The most the limits allow is
+about $0.10.
 
 **What the owner sees**
 
@@ -85,9 +85,9 @@ not affected.
 | A version isn't a commit GitHub knows, such as `dev` | No call is made |
 | No commit changed `shop/`, or more than 20 did | No call is made |
 | Bedrock is down, too slow, or rejects the key | The owner, with no retry |
-| Claude refuses to answer | The owner, with no retry |
+| The LLM refuses to answer | The owner, with no retry |
 | Bad format, a cut-off answer, or a commit not on the list | The spare call, then the owner |
-| Claude says no commit explains it | The owner, with its reason saved |
+| The LLM says no commit explains it | The owner, with its reason saved |
 | Any unexpected crash in the agent | Logged, then the owner |
 
 Two cases need care:
@@ -112,7 +112,7 @@ no tools and its answer must be on our list, so the worst result is a wrong comm
   a new `GITHUB_REPO` setting
 - **Docs:** `README.md`, `CLAUDE.md`, `context.md` and `rollback-design.md`
 
-One new package: `anthropic`. The shop's code does not change.
+No new packages. The shop's code does not change.
 
 The local database must be recreated, because SQLite can't change the list of allowed statuses.
 It is empty today, so nothing is lost. All of the design's statuses are added now, so step 5
@@ -143,7 +143,7 @@ The code and its tests need none of this. The real check does.
 
 ## How we know it works
 
-**Automatic tests**, with fake replies from Claude and GitHub:
+**Automatic tests**, with fake replies from the LLM and GitHub:
 
 - A good answer saves the commit, the step, the tokens and the call count
 - Every row of the failure table, checking both the result and the number of calls made
@@ -153,10 +153,10 @@ The code and its tests need none of this. The real check does.
 - The call is already counted when it is sent, and one call sends exactly one request
 - The incident is closed, or the old version fails, during a call
 - A restart during a call uses the spare, and a second restart goes to the owner
-- An incident without a rollback never calls Claude
+- An incident without a rollback never calls the LLM
 - The watcher still rolls back while the agent is stuck waiting
 
-**In Docker, with real calls**, about $0.05 each:
+**In Docker, with real calls:**
 
 1. Push a throwaway branch with one commit that breaks orders and two harmless ones. Deploy the
    last good commit, then the broken one. The shop rolls back, and the incident names the commit
@@ -166,7 +166,6 @@ The code and its tests need none of this. The real check does.
 
 ## Known limits
 
-- The model ID, address and key have not been tried with a real call yet.
 - It only looks at commits. A cause outside the code, such as a changed setting, ends as "no
   commit explains it" at best.
 - Without a token, GitHub allows 60 requests an hour. One incident uses about 22 at

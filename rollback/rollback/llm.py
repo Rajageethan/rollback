@@ -1,8 +1,11 @@
-"""Calls the LLM. Every call is counted and saved before it is sent."""
+"""Calls the LLM. Every call is counted and saved before it is sent.
+
+Uses the Chat Completions format, which many models and providers accept.
+"""
 
 from datetime import UTC, datetime
 
-import anthropic
+import httpx2
 from pydantic import BaseModel, ValidationError
 
 from rollback import db
@@ -11,6 +14,8 @@ from rollback.config import settings
 MAX_CALLS = 2  # per incident: one, and a spare for a badly formatted answer
 MAX_OUTPUT_TOKENS = 8000  # includes the model's thinking
 TIMEOUT_SECONDS = 120
+
+client = httpx2.Client(timeout=TIMEOUT_SECONDS)
 
 
 class LLMError(Exception):
@@ -33,41 +38,53 @@ def ask[Answer: BaseModel](
 
 
 def _send[Answer: BaseModel](step_id: int, text: str, answer_type: type[Answer]) -> Answer:
-    client = anthropic.Anthropic(
-        base_url=settings.llm_base_url,
-        api_key=settings.llm_api_key,
-        timeout=TIMEOUT_SECONDS,
-        max_retries=0,  # the package's own retries would not be counted
-    )
-    schema = anthropic.transform_schema(answer_type)
-    try:
-        reply = client.messages.create(
-            model=settings.llm_model,
-            max_tokens=MAX_OUTPUT_TOKENS,
-            messages=[{"role": "user", "content": text}],
-            output_config={
-                "effort": "medium",
-                "format": {"type": "json_schema", "schema": schema},
+    request = {
+        "model": settings.llm_model,
+        "max_completion_tokens": MAX_OUTPUT_TOKENS,
+        "reasoning_effort": "medium",
+        "messages": [{"role": "user", "content": text}],
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "answer",
+                "strict": True,
+                "schema": answer_type.model_json_schema(),
             },
+        },
+    }
+    # No retries here: they would not be counted.
+    failure = None
+    try:
+        reply = client.post(
+            f"{settings.llm_base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+            json=request,
         )
-    except anthropic.AnthropicError as error:
-        db.finish_step(step_id, error=repr(error))
-        raise LLMError(f"The LLM call failed: {error!r}") from error
+        if not reply.is_success:
+            failure = f"{reply.status_code} {reply.text[:500]}"
+    except httpx2.HTTPError as error:
+        failure = repr(error)
+    if failure:
+        db.finish_step(step_id, error=failure)
+        raise LLMError(f"The LLM call failed: {failure}")
 
-    output = "".join(block.text for block in reply.content if block.type == "text")
+    body = reply.json()
+    choice, usage = body["choices"][0], body["usage"]
+    output = choice["message"].get("content") or ""
+    stopped = choice["finish_reason"]
     answer = problem = None
-    if reply.stop_reason == "refusal":
+    if stopped == "content_filter" or choice["message"].get("refusal"):
         problem = LLMError("The LLM refused to answer")
     else:
         try:
             answer = answer_type.model_validate_json(output)
         except ValidationError as error:
-            problem = BadAnswer(f"Bad answer (it stopped because of {reply.stop_reason}): {error}")
+            problem = BadAnswer(f"Bad answer (it stopped because of {stopped}): {error}")
     db.finish_step(
         step_id,
         output,
-        reply.usage.input_tokens,
-        reply.usage.output_tokens,
+        usage["prompt_tokens"],
+        usage["completion_tokens"],
         error=str(problem) if problem else None,
     )
     if problem:
