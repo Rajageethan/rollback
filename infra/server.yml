@@ -1,0 +1,152 @@
+# Everything Rollback needs on AWS, as one CloudFormation stack.
+# Upload it in the AWS console, in the Mumbai region. Deleting the stack removes it all.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: One small server for the Rollback project, and the sign-in GitHub Actions uses to deploy to it.
+
+Parameters:
+  Ubuntu:
+    Description: Looks up the newest Ubuntu 24.04. Leave as it is.
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+  GitHubBranch:
+    Description: The only branch that may deploy. The numbers are GitHub's fixed IDs for the owner and the repo.
+    Type: String
+    Default: repo:Rajageethan@155239470/rollback@1508644992:ref:refs/heads/main
+
+Resources:
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref Ubuntu
+      InstanceType: t3.micro
+      # Slows down when busy for long, instead of charging extra.
+      CreditSpecification:
+        CPUCredits: standard
+      SecurityGroupIds:
+        - !GetAtt VisitorsOnly.GroupId
+      IamInstanceProfile: !Ref ServerProfile
+      # One hop means the containers can't use the server's AWS role.
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 10
+            Encrypted: true
+      Tags:
+        - Key: Name
+          Value: rollback
+      # Runs once, on the first start. Its log is /var/log/cloud-init-output.log
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -euo pipefail
+          fallocate -l 1G /swapfile
+          chmod 600 /swapfile
+          mkswap /swapfile
+          swapon /swapfile
+          echo "/swapfile none swap sw 0 0" >> /etc/fstab
+
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y git docker.io docker-buildx docker-compose-v2
+          git clone https://github.com/Rajageethan/rollback.git /opt/rollback
+          bash /opt/rollback/infra/first_start.sh
+
+  VisitorsOnly:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Visitors can reach the shop. Nothing else is open.
+      SecurityGroupIngress:
+        - Description: The shop
+          IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+
+  # Lets AWS Systems Manager reach the server: the deploy command, and the owner's terminal.
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref ServerRole
+
+  # The one thing GitHub may do on the server. AWS checks the commit ID before running it.
+  DeployCommand:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: rollback-deploy
+      DocumentType: Command
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: "2.2"
+        description: Put one shop commit live
+        parameters:
+          commit:
+            type: String
+            allowedPattern: "^[0-9a-f]{40}$"
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            inputs:
+              timeoutSeconds: "300"
+              runCommand:
+                - python3 /opt/rollback/scripts/deploy.py {{ commit }}
+
+  GitHub:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+
+  GitHubRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHub
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Ref GitHubBranch
+      Policies:
+        - PolicyName: deploy-only
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:document/${DeployCommand}
+                  - !Sub arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Server}
+              # Reads the result. AWS can't limit this to one command.
+              - Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: "*"
+
+Outputs:
+  AwsRole:
+    Description: Save in GitHub as the secret AWS_ROLE
+    Value: !GetAtt GitHubRole.Arn
+  ServerId:
+    Description: Save in GitHub as the secret SERVER_ID
+    Value: !Ref Server

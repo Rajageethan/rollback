@@ -1,6 +1,7 @@
 """Sends steady traffic to the shop, so errors have a chance to show up.
 
-python scripts/traffic.py 60    sends about 10 requests a second for 60 seconds
+python scripts/traffic.py 60                      about 10 requests a second for 60 seconds
+python scripts/traffic.py 60 http://1.2.3.4       the same, to the shop on a server
 """
 
 import json
@@ -10,7 +11,7 @@ from collections import Counter
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-SHOP = "http://127.0.0.1:8000"
+SHOP = sys.argv[2] if len(sys.argv) > 2 else "http://127.0.0.1:8000"
 
 
 def send(number: int) -> str:

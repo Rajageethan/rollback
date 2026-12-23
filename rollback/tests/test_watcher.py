@@ -28,6 +28,10 @@ def crashes(version, seconds, count=5):
     return [request(version, seconds, 500, error="KeyError: 'price'") for _ in range(count)]
 
 
+def visits(version, seconds, count=20):
+    return [request(version, seconds) for _ in range(count)]
+
+
 def deploy(version, seconds):
     deployment = db.start_deployment(version)
     db.go_live(deployment["id"], after(seconds))
@@ -148,15 +152,50 @@ def test_one_good_health_check_resets_the_count(two_versions):
     assert two_versions.live == "b"
 
 
-def test_version_becomes_good_after_the_watch_period(two_versions):
+def test_version_becomes_good_ten_minutes_after_20_visits(two_versions, tmp_path):
     watcher = Watcher()
-    watcher.check(after(599))
+    write_log(tmp_path, "b", *visits("v2", 30, count=19), *visits("v2", 50))
+    watcher.check(after(649))
     assert status_of("v2") == "watching"
-    watcher.check(after(600))
+    watcher.check(after(650))
     assert status_of("v2") == "good"
 
 
-def test_shop_that_stops_just_before_the_watch_period_ends_is_rolled_back(two_versions):
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [],
+        visits("v2", 5, count=19),
+        visits("v1", 5),
+        [request("v2", 5, 404) for _ in range(50)],  # bots looking for other websites
+        [request("v2", 5, path="/health") for _ in range(50)],
+    ],
+)
+def test_version_without_enough_visits_is_never_good(two_versions, tmp_path, entries):
+    write_log(tmp_path, "b", *entries)
+    Watcher().check(after(100_000))
+    assert status_of("v2") == "watching"
+
+
+def test_quiet_version_that_crashes_hours_later_is_rolled_back(two_versions, tmp_path):
+    watcher = Watcher()
+    watcher.check(after(9000))
+    write_log(tmp_path, "b", *visits("v2", 9001))
+    watcher.check(after(9002))
+    write_log(tmp_path, "b", *crashes("v2", 9005, count=9))
+    watcher.check(after(9006))
+    assert two_versions.live == "a"
+
+
+def test_restarted_watcher_still_knows_the_visits(two_versions, tmp_path):
+    write_log(tmp_path, "b", *visits("v2", 5))
+    Watcher().check(after(6))
+    Watcher().check(after(605))
+    assert status_of("v2") == "good"
+
+
+def test_shop_that_stops_just_before_the_watch_period_ends_is_rolled_back(two_versions, tmp_path):
+    write_log(tmp_path, "b", *visits("v2", 0))
     two_versions.versions["b"] = None
     watcher = Watcher()
     for seconds in (595, 605, 615):
@@ -165,7 +204,7 @@ def test_shop_that_stops_just_before_the_watch_period_ends_is_rolled_back(two_ve
 
 
 def test_late_failure_calls_the_owner_without_switching(two_versions, tmp_path):
-    write_log(tmp_path, "b", *crashes("v2", 700))
+    write_log(tmp_path, "b", *visits("v2", 5), *crashes("v2", 700))
     Watcher().check(after(701))
     assert two_versions.live == "b"
     [incident] = db.list_incidents()

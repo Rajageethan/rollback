@@ -42,16 +42,21 @@ The watcher, rules, agents and API are all inside the one `rollback` service.
 
 ## Deploying a version
 
-1. A merge to `main` makes Actions build a shop image named after its commit.
-2. Actions asks Rollback for permission and is told which slot is idle.
+1. A merge to `main` that changes `shop/` makes Actions test it, build a shop image named after
+   its commit, and start the deploy script on the server.
+2. The script asks Rollback for permission and is told which slot is idle.
 3. The new version starts in the idle slot. If its health check fails, the deploy stops and
    visitors never see it.
-4. Actions tells Rollback it is ready. Rollback switches the proxy and records the time.
-5. The version becomes "last good" if it gets through its watch period without a rollback.
+4. The script tells Rollback it is ready. Rollback switches the proxy and records the time.
+5. The version becomes "last good" if it gets through its watch period without a rollback. That
+   period ends 10 minutes after 20 visits have worked, so a version nobody has used is never
+   called good.
 
-Rollback refuses a deploy in two cases:
+Rollback refuses a deploy in three cases:
 
 - **An incident is open.** The bad code is still on `main`, so a deploy would bring it back.
+- **That version is already live.** A second copy would overwrite the version we would roll
+  back to.
 - **The live version is still in its watch period.** The idle slot holds the version we
   would roll back to, so it must not be overwritten yet.
 
@@ -93,9 +98,9 @@ again.
   apart from one new test file. The Fixer can't change existing tests.
 - **AI-written code:** before approval it runs only in GitHub Actions, in a job with no
   secrets. It never runs on the server.
-- **Access:** there are two secret keys. GitHub Actions holds one that can only deploy. The
-  owner holds one for approving, rejecting and closing. The proxy's controls
-  and the two shop ports are not public.
+- **Access:** there are two secret keys, both kept on the server. The deploy script uses one that
+  can only deploy. The owner uses the other for approving, rejecting and closing. GitHub Actions
+  has neither: AWS lets it run one command, "deploy this commit". Only the shop is public.
 - **Docker:** Rollback has no access to it. It can only change where the proxy sends visitors.
 
 ## What we chose, and why
@@ -125,8 +130,8 @@ One JSON object per line: `time`, `level`, `version`, `message`, `method`, `path
 
 ## Decided later, in each step's spec
 
-- Step 5: the model for the Fixer and Reviewer (the owner chooses). The Investigator uses Claude
-  Sonnet 5.5 on Amazon Bedrock
+- Step 5: the model for the Fixer and Reviewer (the owner chooses). The Investigator uses Grok 4.3
+  on Amazon Bedrock
 - Step 5: how the agents share work inside the service
 
 Not planned: a dashboard, alert messages, or support for other apps.

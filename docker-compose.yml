@@ -7,16 +7,18 @@
 services:
   proxy:
     image: caddy:2-alpine
+    restart: ${RESTART:-no}
     command: caddy run --config /etc/caddy/caddy.json
     volumes:
       - ./proxy/caddy.json:/etc/caddy/caddy.json:ro
     # Never publish 2019: anyone who can reach it controls where visitors go.
     ports:
-      - "8000:8000"
+      - "${PROXY_PORT:-8000}:8000"
 
   shop-a:
     build: ./shop
-    image: rollback-shop:${SHOP_A_VERSION:-dev}
+    image: ${SHOP_IMAGE:-rollback-shop}:${SHOP_A_VERSION:-dev}
+    restart: ${RESTART:-no}
     environment:
       APP_VERSION: ${SHOP_A_VERSION:-dev}
       LOG_FILE: /logs/a.log
@@ -25,8 +27,9 @@ services:
 
   # Uses the image shop-a builds. Building the same image twice at once fails.
   shop-b:
-    image: rollback-shop:${SHOP_B_VERSION:-dev}
+    image: ${SHOP_IMAGE:-rollback-shop}:${SHOP_B_VERSION:-dev}
     pull_policy: never
+    restart: ${RESTART:-no}
     environment:
       APP_VERSION: ${SHOP_B_VERSION:-dev}
       LOG_FILE: /logs/b.log
@@ -36,6 +39,7 @@ services:
   rollback:
     build: ./rollback
     image: rollback-service:dev
+    restart: ${RESTART:-no}
     env_file:
       - path: .env
         required: false
@@ -46,8 +50,9 @@ services:
     volumes:
       - shop-logs:/logs:ro
       - rollback-data:/data
+    # Only this machine may reach the API. On the server that is the deploy script and the owner.
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
 
 volumes:
   shop-logs:

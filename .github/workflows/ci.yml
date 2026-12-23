@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # deploy.yml runs these same checks first
 
 permissions:
   contents: read
@@ -28,4 +29,12 @@ jobs:
       - name: Docker image builds
         run: docker build .
 
-# Deploying to AWS is added in build step 4 (see CLAUDE.md).
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uvx ruff@0.17.8 check --line-length 100 --select E,F,I,B,UP scripts
+      - run: uvx ruff@0.17.8 format --check --line-length 100 scripts
+      - run: uvx pytest@9.2.0 scripts
+      - run: uvx cfn-lint@1.64.0 infra/server.yml

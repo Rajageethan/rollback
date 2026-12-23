@@ -85,6 +85,8 @@ class Watcher:
         self.live_at = datetime.fromisoformat(live["live_at"])
         self.log = LogReader(settings.shop_log_dir / f"{live['slot']}.log")
         self.requests: list[ShopRequest] = []
+        self.visits = 0
+        self.watch_ends: datetime | None = None  # not known until there are enough visits
         self.health_failures: list[datetime] = []
 
     def _point_proxy_at(self, slot: str) -> None:
@@ -106,8 +108,13 @@ class Watcher:
                     failed=entry["status"] >= 500,
                     error=entry.get("error", f"status {entry['status']} with no traceback"),
                 )
-                if request.time >= self.live_at:
-                    self.requests.append(request)
+                if request.time < self.live_at:
+                    continue
+                self.requests.append(request)
+                # Bots on the internet get 404s. Those say nothing about the shop.
+                self.visits += entry["status"] < 400
+                if self.watch_ends is None and self.visits >= settings.min_visits:
+                    self.watch_ends = request.time + timedelta(seconds=settings.watch_seconds)
             except (KeyError, TypeError, ValueError):
                 continue  # not a line about a request
         window_start = now - timedelta(seconds=settings.window_seconds)
@@ -122,10 +129,11 @@ class Watcher:
     def _act(self, live: dict, now: datetime) -> None:
         failed = [r for r in self.requests if r.failed]
         failing = is_failing(len(self.requests), len(failed), len(self.health_failures))
-        watch_ends = self.live_at + timedelta(seconds=settings.watch_seconds)
         # Three slow health checks can outlast the watch period, so go by when they started failing.
         problem_began = self.health_failures[0] if self.health_failures else now
-        in_watch_period = live["status"] == "watching" and problem_began < watch_ends
+        in_watch_period = live["status"] == "watching" and (
+            self.watch_ends is None or problem_began < self.watch_ends
+        )
         incident = db.get_open_incident()
         last_good = db.last_good()
 

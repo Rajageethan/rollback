@@ -1,0 +1,78 @@
+name: Deploy shop
+
+on:
+  push:
+    branches: [main]
+    paths: ["shop/**"]
+  workflow_dispatch: # the "Run workflow" button, for the first deploy
+
+# One at a time. A deploy that has started is never cut off.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write # to store the image
+      id-token: write # to sign in to AWS without a stored password
+    env:
+      IMAGE: ghcr.io/rajageethan/rollback-shop
+      SERVER_ID: ${{ secrets.SERVER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build and store the image
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker build --tag "$IMAGE:$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" shop
+          docker push --quiet "$IMAGE:$GITHUB_SHA"
+
+      - name: Refuse old code
+        run: |
+          git fetch --quiet origin main
+          if ! git diff --quiet "$GITHUB_SHA" origin/main -- shop; then
+            echo "::error::main has a newer shop than this commit. Deploy that one instead."
+            exit 1
+          fi
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE }}
+          aws-region: ap-south-1
+
+      - name: Deploy
+        run: |
+          id=$(aws ssm send-command --document-name rollback-deploy --instance-ids "$SERVER_ID" \
+            --parameters "commit=$GITHUB_SHA" --timeout-seconds 60 \
+            --query Command.CommandId --output text)
+          result() {
+            aws ssm get-command-invocation --command-id "$id" --instance-id "$SERVER_ID" \
+              --query "$1" --output text
+          }
+          status=Pending
+          for _ in $(seq 100); do
+            sleep 4
+            status=$(result Status || echo Pending)
+            case $status in Pending | InProgress | Delayed) ;; *) break ;; esac
+          done
+          result StandardOutputContent
+          result StandardErrorContent
+          echo "AWS says: $status"
+          [ "$status" = Success ]

@@ -62,6 +62,15 @@ def test_deploy_is_refused_during_the_watch_period(client):
     assert "still being watched" in reply.json()["detail"]
 
 
+def test_live_version_is_not_deployed_over_the_last_good_one(client, shops, v1_good):
+    ready(client, start(client, "v2").json()["id"])
+    db.mark_good(2)
+    reply = start(client, "v2")
+    assert reply.status_code == 409
+    assert "already live" in reply.json()["detail"]
+    assert db.last_good()["version"] == "v1"
+
+
 def test_both_deploy_calls_are_refused_during_an_incident(client, shops, v1_good):
     start(client, "v2")
     open_incident()

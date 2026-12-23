@@ -114,7 +114,9 @@ A version is **failing** when either is true:
 | Yes | No | No | any | Call the owner |
 | Yes | Yes | any | any | Call the owner. Never switch again |
 
-The watch period is 10 minutes. For failed health checks, what counts is when they started
+The watch period ends 10 minutes after 20 visits have worked (status below 400, not counting
+`/health`). Until then a version is unproven, however long it has been live. The count comes from
+the log, so it survives a restart. For failed health checks, what counts is when they started
 failing, because three slow checks can outlast the watch period.
 
 "Call the owner" sets the incident to `needs_owner`.
@@ -143,10 +145,10 @@ If something breaks halfway, visitors should end up on the **old** version:
 | `POST /incidents/{id}/reject` | owner | Sets it to `needs_owner` |
 | `POST /incidents/{id}/close` | owner | Closes it after a manual fix |
 
-- **Two keys:** GitHub Actions holds only the deploy key, so it can never approve a fix. If a
-  key is not set, its endpoints refuse every request.
+- **Two keys:** the deploy script uses only the deploy key, so a deploy can never approve a fix.
+  If a key is not set, its endpoints refuse every request.
 - **409** means not allowed right now: an incident is open, the live version is still being
-  watched, or the incident is in the wrong status. Both deploy calls check this.
+  watched, that version is already live, or the incident is in the wrong status.
 - **502** means the proxy, shop or GitHub did not answer. Nothing was saved, so try again. If a
   slow proxy switches late, the watcher puts it back to what SQLite says.
 - If a deploy stops halfway, the next `POST /deployments` marks it `failed` and reuses the slot.
@@ -198,11 +200,12 @@ any of these --> needs_owner --> closed
 | Agent code | Plain functions | LangGraph: it would keep a second record of progress beside SQLite |
 | Bedrock sign-in | An API key in `.env` | An AWS role: no key to leak, but it needs AWS's own package. Decide again in step 4 |
 
-New packages: `anthropic` in step 3. None for step 2, except moving `httpx2` from a test package
-to a normal one.
+New packages: none, except moving `httpx2` from a test package
+to a normal one in step 2.
 
 ## Known limits
 
 - It must run as a single process, because the lock and the threads live inside it.
 - Log files grow forever, and a restart reads them in full. Fine for a demo.
-- A version with no visitors still becomes `good` when its watch period ends.
+- On a quiet shop, someone must send 20 visits before the next deploy is allowed.
+- A bug that shows up only after the watch period calls the owner, with no rollback.

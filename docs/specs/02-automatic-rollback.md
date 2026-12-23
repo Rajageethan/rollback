@@ -34,6 +34,7 @@ version to watch.
 | Setting | Value | Why |
 |---|---|---|
 | `WATCH_SECONDS` | 600 | Most bad deploys show up quickly. Deploys are blocked meanwhile, so not longer |
+| `MIN_VISITS` | 20 | Added in step 4. The watch time starts after this many visits have worked, so an unused version is never called good |
 | `WINDOW_SECONDS` | 60 | Old errors stop counting after a minute |
 | `MIN_ERRORS` | 5 | One or two odd errors should not cause a rollback |
 | `MIN_ERROR_RATE` | 0.2 | A busy shop can have 5 errors and still be mostly fine |

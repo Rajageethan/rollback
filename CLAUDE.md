@@ -15,7 +15,8 @@ current state. Read `docs/architecture.md` before making design changes.
 - `shop/`: the demo shop we break on purpose. Docker runs two copies, `shop-a` and `shop-b`.
 - `proxy/`: settings for the proxy that sends visitors to the live shop. Port 8000.
 - `rollback/`: the service that watches, rolls back and runs the agents. Port 8001.
-- `scripts/`: small helper scripts, such as sending traffic to the shop.
+- `scripts/`: small helper scripts: sending traffic to the shop, and the deploy script the server runs.
+- `infra/`: the AWS server, as one CloudFormation file, and the script that sets it up.
 - `bugs/`: the planted bugs used to measure the agents.
 - `docs/specs/`: one short spec per feature, written before the code.
 - `docs/agent-log.md`: where the coding agent was wrong and how it was caught.
@@ -37,6 +38,8 @@ Switch visitors to the other shop: `docker compose exec rollback python -m rollb
 (once a version is deployed through the API, the watcher undoes switches made this way)
 
 Send the shop traffic: `python scripts/traffic.py 60`
+
+Test the deploy script: `uvx pytest scripts`
 
 ## How to work
 
@@ -63,7 +66,7 @@ Send the shop traffic: `python scripts/traffic.py 60`
 - [x] 0. Scaffolding
 - [x] 1. Docker: run two shop versions and switch between them by hand
 - [x] 2. Watcher and automatic rollback, no LLM
-- [ ] 3. Investigator agent (built and tested with fake replies; the real check is still to do)
+- [x] 3. Investigator agent
 - [ ] 4. GitHub Actions deploys to one AWS EC2 server
 - [ ] 5. Fixer and Reviewer agents, with approval through the REST API
 - [ ] 6. 20 planted bugs and measured results
@@ -72,5 +75,5 @@ Send the shop traffic: `python scripts/traffic.py 60`
 
 Ask the owner. Do not pick one silently.
 
-- The model for the Fixer and Reviewer. The Investigator uses Claude Sonnet 5.5 on Amazon
+- The model for the Fixer and Reviewer. The Investigator uses Grok 4.3 on Amazon
   Bedrock (see `docs/context.md`). Keep it swappable through `LLM_*` settings.

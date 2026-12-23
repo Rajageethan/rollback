@@ -44,13 +44,21 @@ def _refuse_if_not_allowed_now() -> None:
         raise HTTPException(409, "An incident is open. Close it before deploying")
     live = db.live_deployment()
     if live and live["status"] == "watching":
-        raise HTTPException(409, f"{live['version']} is still being watched. Try again later")
+        raise HTTPException(
+            409,
+            f"{live['version']} is still being watched. That ends {settings.watch_seconds} seconds "
+            f"after {settings.min_visits} visits have worked",
+        )
 
 
 @deploys.post("", status_code=201)
 def start_deployment(new: NewDeployment) -> dict:
     with proxy.switch_lock:
         _refuse_if_not_allowed_now()
+        live = db.live_deployment()
+        if live and live["version"] == new.version:
+            # A second copy would overwrite the version we can go back to.
+            raise HTTPException(409, f"{new.version} is already live")
         deployment = db.start_deployment(new.version)
     return {"id": deployment["id"], "slot": deployment["slot"]}
 

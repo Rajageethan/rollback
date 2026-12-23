@@ -15,8 +15,10 @@ class Settings(BaseSettings):
     deploy_key: str = ""
     owner_key: str = ""
 
-    # When is a version failing, and how long after a deploy do we roll back?
+    # When is a version failing, and how long do we watch a new one? Watching ends this many
+    # seconds after enough visits have worked. A version nobody has used is not known to be good.
     watch_seconds: int = 600
+    min_visits: int = 20
     window_seconds: int = 60
     min_errors: int = 5
     min_error_rate: float = 0.2
