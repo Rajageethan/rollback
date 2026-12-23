@@ -15,6 +15,7 @@ app = FastAPI(title="Demo shop", version=VERSION)
 PRODUCTS = {
     1: {"id": 1, "name": "Keyboard", "price": 1200},
     2: {"id": 2, "name": "Mouse", "price": 600},
+    3: {"id": 3, "name": "Monitor", "price": 9500},
 }
 
 
