@@ -1,4 +1,4 @@
-"""Everything saved in SQLite: deployments and incidents. Times are UTC text."""
+"""Everything saved in SQLite: deployments, incidents and agent steps. Times are UTC text."""
 
 import sqlite3
 from collections.abc import Iterator
@@ -23,16 +23,33 @@ CREATE UNIQUE INDEX IF NOT EXISTS only_one_live ON deployments (is_live) WHERE i
 CREATE TABLE IF NOT EXISTS incidents (
     id INTEGER PRIMARY KEY,
     deployment_id INTEGER NOT NULL REFERENCES deployments (id),
-    status TEXT NOT NULL CHECK (status IN ('needs_owner', 'closed')),
+    status TEXT NOT NULL CHECK (
+        status IN ('investigating', 'fixing', 'testing', 'reviewing', 'awaiting_approval',
+                   'needs_owner', 'closed')
+    ),
     reason TEXT NOT NULL,
     error TEXT NOT NULL,
     first_error_at TEXT NOT NULL,
     opened_at TEXT NOT NULL,
     rolled_back_at TEXT,
-    closed_at TEXT
+    closed_at TEXT,
+    cause_commit TEXT,
+    llm_calls INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS only_one_open ON incidents (closed_at IS NULL)
 WHERE closed_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS steps (
+    id INTEGER PRIMARY KEY,
+    incident_id INTEGER NOT NULL REFERENCES incidents (id),
+    agent TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    input TEXT NOT NULL,
+    output TEXT,
+    tokens_in INTEGER,
+    tokens_out INTEGER,
+    error TEXT
+);
 """
 
 INCIDENTS = """
@@ -115,14 +132,18 @@ def open_incident(
     now: datetime,
     roll_back_to: dict | None = None,
 ) -> None:
-    """Save an incident and, if asked, the rollback. Both are saved, or neither is."""
+    """Save an incident and, if asked, the rollback. Both are saved, or neither is.
+
+    Without a rollback, a deploy is not the likely cause, so there is nothing to investigate.
+    """
     with connect() as conn:
         conn.execute(
             """INSERT INTO incidents
             (deployment_id, status, reason, error, first_error_at, opened_at, rolled_back_at)
-            VALUES (?, 'needs_owner', ?, ?, ?, ?, ?)""",
+            VALUES (?, ?, ?, ?, ?, ?, ?)""",
             [
                 deployment["id"],
+                "investigating" if roll_back_to else "needs_owner",
                 reason,
                 error,
                 first_error_at.isoformat(),
@@ -154,9 +175,64 @@ def list_incidents() -> list[dict]:
         return [dict(row) for row in conn.execute(INCIDENTS + "ORDER BY incidents.id DESC")]
 
 
-def set_reason(incident_id: int, reason: str) -> None:
+def call_owner(incident_id: int, note: str) -> None:
+    """Stop any agent work on an open incident, and add a note to its reason."""
     with connect() as conn:
-        conn.execute("UPDATE incidents SET reason = ? WHERE id = ?", [reason, incident_id])
+        conn.execute(
+            """UPDATE incidents SET status = 'needs_owner', reason = reason || '. ' || ?
+            WHERE id = ? AND closed_at IS NULL""",
+            [note, incident_id],
+        )
+
+
+def finish_investigation(incident_id: int, cause_commit: str | None, note: str | None) -> None:
+    """Does nothing if the owner or the watcher changed the incident meanwhile."""
+    with connect() as conn:
+        conn.execute(
+            """UPDATE incidents SET status = 'needs_owner', cause_commit = ?,
+            reason = reason || coalesce('. ' || ?, '')
+            WHERE id = ? AND status = 'investigating'""",
+            [cause_commit, note, incident_id],
+        )
+
+
+def start_step(
+    incident_id: int, agent: str, text: str, max_calls: int, now: datetime
+) -> int | None:
+    """Count an LLM call and save what will be sent. None means the call is not allowed:
+    the limit is reached, or the incident no longer needs an agent."""
+    with connect() as conn:
+        counted = conn.execute(
+            """UPDATE incidents SET llm_calls = llm_calls + 1
+            WHERE id = ? AND llm_calls < ? AND status NOT IN ('needs_owner', 'closed')""",
+            [incident_id, max_calls],
+        ).rowcount
+        if not counted:
+            return None
+        return conn.execute(
+            "INSERT INTO steps (incident_id, agent, started_at, input) VALUES (?, ?, ?, ?)",
+            [incident_id, agent, now.isoformat(), text],
+        ).lastrowid
+
+
+def finish_step(
+    step_id: int,
+    output: str | None = None,
+    tokens_in: int | None = None,
+    tokens_out: int | None = None,
+    error: str | None = None,
+) -> None:
+    with connect() as conn:
+        conn.execute(
+            "UPDATE steps SET output = ?, tokens_in = ?, tokens_out = ?, error = ? WHERE id = ?",
+            [output, tokens_in, tokens_out, error, step_id],
+        )
+
+
+def list_steps(incident_id: int) -> list[dict]:
+    query = "SELECT * FROM steps WHERE incident_id = ? ORDER BY id"
+    with connect() as conn:
+        return [dict(row) for row in conn.execute(query, [incident_id])]
 
 
 def close_incident(incident_id: int, now: datetime) -> None:

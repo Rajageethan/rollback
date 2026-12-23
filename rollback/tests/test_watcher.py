@@ -84,7 +84,7 @@ def test_failing_new_version_is_rolled_back(two_versions, tmp_path):
     assert status_of("v2") == "rolled_back"
     [incident] = db.list_incidents()
     assert incident["version"] == "v2"
-    assert incident["status"] == "needs_owner"
+    assert incident["status"] == "investigating"
     assert incident["error"] == "KeyError: 'price'"
     assert incident["reason"] == "6 of 6 requests failed in the last 60 seconds"
     assert incident["first_error_at"] == after(3).isoformat()
@@ -170,6 +170,7 @@ def test_late_failure_calls_the_owner_without_switching(two_versions, tmp_path):
     assert two_versions.live == "b"
     [incident] = db.list_incidents()
     assert incident["rolled_back_at"] is None
+    assert incident["status"] == "needs_owner"
 
 
 def test_first_version_has_nothing_to_go_back_to(shops, tmp_path):
@@ -190,6 +191,7 @@ def test_never_switches_back_and_forth(two_versions, tmp_path):
     assert two_versions.live == "a"
     [incident] = db.list_incidents()
     assert incident["reason"].count("The last good version then failed too") == 1
+    assert incident["status"] == "needs_owner"
 
 
 def test_rollback_is_retried_until_the_proxy_answers(two_versions, tmp_path):

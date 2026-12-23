@@ -48,21 +48,33 @@ Never invent or estimate these numbers. They come only from real runs.
 | Caddy as the proxy | It switches with one web request, so no Docker access or shared files are needed |
 | Test AI-written fixes in GitHub Actions | That code stays away from the server and its secrets |
 | SQLite, not Postgres | One service writes to it, so one file is enough |
+| Agents are plain functions, not LangGraph | Each agent is one LLM call, and SQLite already saves the progress |
 | Build and test locally first, AWS in step 4 | It costs nothing, and AWS free credits have an expiry date |
 
-## The LLM: undecided on purpose
+## The LLM: Claude Sonnet 5.5 on Amazon Bedrock
 
-The owner will choose later. Steps 1 and 2 need no LLM, so this blocks nothing yet.
+The owner chose this for the Investigator on 23 December 2026. The Fixer and Reviewer models
+are not chosen yet. Nothing below has been tried with a real call.
 
-Options looked at in December 2026. Check limits and prices again before relying on them:
+- **Model ID:** `global.anthropic.claude-sonnet-5-5` on the `bedrock-runtime` endpoint. AWS
+  recommends that endpoint for new apps. `global.` works from most regions, and regional IDs
+  such as `us.` cost 10% more.
+- **Price:** $2 per million input tokens and $10 per million output tokens. This is Anthropic's
+  own list price. The Bedrock price could not be read from the AWS page, so check it there.
+- **Credits:** plan as if new-account credits do not pay for it. Claude is billed through AWS
+  Marketplace, and the general AWS credit terms exclude Marketplace.
+- **Access:** needs a valid payment method on the AWS account. The first call subscribes the
+  account to the model, and accepts its licence terms.
+- **Request rules:** `temperature`, forced tool use and `thinking: disabled` are rejected.
+  Thinking counts as output tokens. Use structured outputs for the fixed answer format, and
+  check `stop_reason` before reading the answer, because the model can refuse.
 
-- **Groq free plan**, `gpt-oss-120b`: about 100 calls and 200,000 tokens a day, and 8,000
-  tokens a minute.
-- **Amazon Bedrock**, paid for by new-account AWS credits: also offers `gpt-oss-120b`. Which
-  models the credits cover is not confirmed.
-- **OpenAI API**: cheap small models, but needs paid credit.
+Sources: [AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html),
+[AWS model access](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html),
+[AWS credit terms](https://aws.amazon.com/awscredits/),
+[Anthropic prices](https://platform.claude.com/docs/en/about-claude/pricing).
 
-Design for a small, limited model:
+Keep the calls small, for cost:
 
 - Send the main error and the last few code changes, never the whole log.
 - Ask the Investigator to choose between listed changes, in a fixed answer format.
@@ -78,31 +90,38 @@ Works, with passing tests:
   traceback of any crash.
 - Rollback service: the switch command, the watcher, automatic rollback, and the API for
   deploys and incidents, all saved in SQLite.
+- The Investigator, using fake replies from GitHub and Claude.
 
 Works when run in Docker on the owner's PC (checked 23 December 2026):
 
 - Two shop versions behind a Caddy proxy. Six switches under steady load lost none of 4,515
   requests.
 - Memory after that test: about 45 MB for each shop, 45 MB for Rollback and 18 MB for the proxy.
+  Rollback has used about 100 MB since step 3, because of the `anthropic` package.
 
 - Automatic rollback. A version whose orders crash was rolled back in about 4 seconds, and a
   stopped shop in 27 seconds. These are single test runs, not project results.
 - It still works when the Rollback container or the proxy is restarted.
+- The Investigator, with fake GitHub and Claude replies: it named the right commit after a real
+  rollback, even though Rollback was restarted during the call.
 
 Docker's clock on this PC jumped about 7 seconds forward and back every few seconds during
 these tests, so times saved in incidents can be wrong here. Fix this, or measure on the
 server, before recording results in step 6.
 
-Written but never run: the GitHub Actions workflow. The git repo is only
-local, and is not on GitHub yet.
+The code is on GitHub at https://github.com/Rajageethan/rollback (public). GitHub Actions tests
+every push to `main`; see the Actions page there for results.
 
-Does not exist yet: all agents, AWS deployment and the planted bugs.
+Written but never run: a real call to Claude.
+
+Does not exist yet: the Fixer and Reviewer, AWS deployment and the planted bugs.
 
 ## Start here
 
-Build step 3: the Investigator agent.
+Finish step 3: the code is built, but the real check in `docs/specs/03-investigator.md` is not
+done. It needs these from the owner:
 
-1. Ask the owner to choose the LLM provider and model.
-2. Write the step 3 spec from `docs/specs/_template.md`, and wait for approval before coding.
+1. A Bedrock API key in `.env`, on an AWS account with a payment method.
+2. Approval for the real calls, because they cost money.
 
 Keep "Current state" and "Start here" up to date when a build step is finished.

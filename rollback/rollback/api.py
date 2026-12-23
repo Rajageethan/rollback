@@ -91,7 +91,7 @@ def get_incident(incident_id: int) -> dict:
     incident = db.get_incident(incident_id)
     if incident is None:
         raise HTTPException(404, "No such incident")
-    return incident
+    return incident | {"steps": db.list_steps(incident_id)}
 
 
 @incidents.post("/{incident_id}/close")

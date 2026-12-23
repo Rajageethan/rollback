@@ -137,7 +137,7 @@ class Watcher:
         elif incident:
             old_version_failed = incident["deployment_id"] != live["id"]
             if old_version_failed and OLD_VERSION_FAILED not in incident["reason"]:
-                db.set_reason(incident["id"], f"{incident['reason']}. {OLD_VERSION_FAILED}")
+                db.call_owner(incident["id"], OLD_VERSION_FAILED)
         else:
             if len(self.health_failures) >= settings.max_health_failures:
                 reason = f"{len(self.health_failures)} health checks in a row failed"

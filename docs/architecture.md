@@ -125,7 +125,8 @@ One JSON object per line: `time`, `level`, `version`, `message`, `method`, `path
 
 ## Decided later, in each step's spec
 
-- Step 3: the LLM provider and model (the owner chooses)
+- Step 5: the model for the Fixer and Reviewer (the owner chooses). The Investigator uses Claude
+  Sonnet 5.5 on Amazon Bedrock
 - Step 5: how the agents share work inside the service
 
 Not planned: a dashboard, alert messages, or support for other apps.

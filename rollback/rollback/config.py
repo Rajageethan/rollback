@@ -22,10 +22,13 @@ class Settings(BaseSettings):
     min_error_rate: float = 0.2
     max_health_failures: int = 3
 
-    # The LLM provider is undecided, so nothing may assume a specific one.
+    # Only the LLM code may assume a specific provider.
     llm_model: str = ""
     llm_base_url: str = ""
     llm_api_key: str = ""
+
+    # The public repo the shop is deployed from, as "owner/name".
+    github_repo: str = ""
 
 
 settings = Settings()

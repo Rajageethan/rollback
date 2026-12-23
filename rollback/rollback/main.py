@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from rollback import api, db
+from rollback import agents, api, db
 from rollback.watcher import Watcher
 
 
@@ -13,6 +13,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     db.create_tables()
     watcher = Watcher()
     threading.Thread(target=watcher.run, name="watcher", daemon=True).start()
+    threading.Thread(target=agents.run, args=[watcher.stop], name="agents", daemon=True).start()
     yield
     watcher.stop.set()
 

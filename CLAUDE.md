@@ -63,7 +63,7 @@ Send the shop traffic: `python scripts/traffic.py 60`
 - [x] 0. Scaffolding
 - [x] 1. Docker: run two shop versions and switch between them by hand
 - [x] 2. Watcher and automatic rollback, no LLM
-- [ ] 3. Investigator agent
+- [ ] 3. Investigator agent (built and tested with fake replies; the real check is still to do)
 - [ ] 4. GitHub Actions deploys to one AWS EC2 server
 - [ ] 5. Fixer and Reviewer agents, with approval through the REST API
 - [ ] 6. 20 planted bugs and measured results
@@ -72,4 +72,5 @@ Send the shop traffic: `python scripts/traffic.py 60`
 
 Ask the owner. Do not pick one silently.
 
-- LLM provider and model. Keep it swappable through `LLM_*` settings.
+- The model for the Fixer and Reviewer. The Investigator uses Claude Sonnet 5.5 on Amazon
+  Bedrock (see `docs/context.md`). Keep it swappable through `LLM_*` settings.

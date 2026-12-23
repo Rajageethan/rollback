@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Watches the shop, finds bad releases, rolls back and proposes fixes."
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=2.25.0",
     "fastapi>=0.168.4",
     "httpx2>=2.18.1",
     "pydantic-settings>=2.16.4",

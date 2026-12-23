@@ -5,7 +5,8 @@ propose a fix for a human to approve.
 
 **Status:** early. The demo shop works, and two versions can run side by side with a
 command to switch between them. A version that starts failing after a deploy is rolled back
-automatically. The agents are not built yet.
+automatically, and the Investigator agent names the commit that caused it. The agent has only
+been tested with fake LLM replies so far. The Fixer and Reviewer are not built yet.
 
 See [docs/architecture.md](docs/architecture.md) for the design.
 
@@ -71,9 +72,17 @@ traffic with `python scripts/traffic.py 60`. If `v2` crashes, visitors go back t
 Read the incident, then close it to allow deploys again:
 
 ```powershell
-Invoke-RestMethod "$api/incidents" -Headers $owner
+Invoke-RestMethod "$api/incidents/1" -Headers $owner
 Invoke-RestMethod "$api/incidents/1/close" -Method Post -Headers $owner
 ```
+
+## Find the commit that caused it
+
+The Investigator needs the `LLM_*` and `GITHUB_REPO` settings in `.env`. Each call to Claude on
+Amazon Bedrock costs money. Both versions must be named after commits in that GitHub repo, not
+`v1` and `v2`. The incident then shows `cause_commit`, and `steps` holds what the agent was sent
+and what it answered. Without these settings the rollback still works, and the incident says
+what is missing.
 
 ## Test it
 

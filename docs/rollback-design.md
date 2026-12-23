@@ -70,12 +70,12 @@ starting --> watching --> good --> replaced
 | `reason` | Why it opened, or why it needs the owner |
 | `error` | The most common traceback, or "health check failed" |
 | `first_error_at`, `opened_at`, `rolled_back_at`, `closed_at` | Used to measure recovery time |
-| `cause_commit` | The Investigator's answer |
+| `cause_commit` | The Investigator's answer. Empty if it found none |
 | `pr_number`, `pr_commit` | The pull request and the exact commit that was tested |
 | `attempts`, `llm_calls` | Compared with the limits of 2 and 6 |
 
 **steps**: one row per agent call: `incident_id`, `agent`, `started_at`, `input`, `output`,
-`tokens`, `error`. This is what lets the owner see what the agents did.
+`tokens_in`, `tokens_out`, `error`. This is what lets the owner see what the agents did.
 
 ## Watcher
 
@@ -168,7 +168,7 @@ any of these --> needs_owner --> closed
 
 | Agent | Gets | Must return | Plain code checks |
 |---|---|---|---|
-| Investigator | The error, and the commits between the two versions that changed `shop/` | `commit`, `reason` | The commit is on the list |
+| Investigator | The error, and the commits between the two versions that changed `shop/` | `commit` or `none`, and `reason` | The commit is on the list |
 | Fixer | The error, the cause's diff, the files it changed, and any earlier feedback | New contents for files, one test, `explanation` | Only existing files in `shop/app/` are changed |
 | Reviewer | The error, the fix, the test and the test results | `accept`, `feedback` | Correct format |
 
@@ -195,15 +195,14 @@ any of these --> needs_owner --> closed
 | Background work | Two threads in one process | A job queue such as Celery: more containers for one incident at a time. One shared async loop: a blocking call could stall the watcher |
 | Database access | Python's own `sqlite3` | SQLAlchemy: a large package for three small tables |
 | Tracking agent progress | A status column in SQLite | Memory only: a restart would lose the incident |
+| Agent code | Plain functions | LangGraph: it would keep a second record of progress beside SQLite |
+| Bedrock sign-in | An API key in `.env` | An AWS role: no key to leak, but it needs AWS's own package. Decide again in step 4 |
 
-New packages: none for step 2, except moving `httpx2` from a test package to a normal one.
+New packages: `anthropic` in step 3. None for step 2, except moving `httpx2` from a test package
+to a normal one.
 
 ## Known limits
 
 - It must run as a single process, because the lock and the threads live inside it.
 - Log files grow forever, and a restart reads them in full. Fine for a demo.
 - A version with no visitors still becomes `good` when its watch period ends.
-
-## Still open
-
-- Step 3: the LLM provider, and whether the agents use LangGraph or plain functions.
