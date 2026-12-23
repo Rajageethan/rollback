@@ -19,6 +19,10 @@ PRODUCTS = {
 }
 
 
+# Smallest quantity: percent off
+BULK_DISCOUNTS = {10: 5, 50: 10}
+
+
 class OrderRequest(BaseModel):
     product_id: int
     quantity: int = Field(gt=0, le=100)
@@ -60,6 +64,10 @@ def list_products() -> list[dict]:
     return list(PRODUCTS.values())
 
 
+def _discount(quantity: int) -> int:
+    return max(percent for minimum, percent in BULK_DISCOUNTS.items() if quantity >= minimum)
+
+
 @app.post("/orders", status_code=201)
 def place_order(order: OrderRequest) -> Order:
     product = PRODUCTS.get(order.product_id)
@@ -68,5 +76,5 @@ def place_order(order: OrderRequest) -> Order:
     return Order(
         product=product["name"],
         quantity=order.quantity,
-        total=product["price"] * order.quantity,
+        total=product["price"] * order.quantity * (100 - _discount(order.quantity)) // 100,
     )
