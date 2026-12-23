@@ -1,0 +1,23 @@
+{
+  "admin": { "listen": ":2019" },
+  "apps": {
+    "http": {
+      "servers": {
+        "visitors": {
+          "listen": [":8000"],
+          "routes": [
+            {
+              "handle": [
+                {
+                  "@id": "shop",
+                  "handler": "reverse_proxy",
+                  "upstreams": [{ "dial": "shop-a:8000" }]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

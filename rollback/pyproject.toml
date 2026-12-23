@@ -1,0 +1,29 @@
+[project]
+name = "rollback"
+version = "0.1.0"
+description = "Watches the shop, finds bad releases, rolls back and proposes fixes."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.168.4",
+    "httpx2>=2.18.1",
+    "pydantic-settings>=2.16.4",
+    "uvicorn>=0.58.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]

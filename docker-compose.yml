@@ -1,0 +1,54 @@
+# Visitors reach the live shop through the proxy. To see or change which shop is live:
+#   docker compose exec rollback python -m rollback.proxy
+#   docker compose exec rollback python -m rollback.proxy b
+#
+# --build makes one shop image from the current code, used by both shops by default. To run two different versions, set
+# SHOP_A_VERSION and SHOP_B_VERSION and use: docker compose up -d --no-build
+services:
+  proxy:
+    image: caddy:2-alpine
+    command: caddy run --config /etc/caddy/caddy.json
+    volumes:
+      - ./proxy/caddy.json:/etc/caddy/caddy.json:ro
+    # Never publish 2019: anyone who can reach it controls where visitors go.
+    ports:
+      - "8000:8000"
+
+  shop-a:
+    build: ./shop
+    image: rollback-shop:${SHOP_A_VERSION:-dev}
+    environment:
+      APP_VERSION: ${SHOP_A_VERSION:-dev}
+      LOG_FILE: /logs/a.log
+    volumes:
+      - shop-logs:/logs
+
+  # Uses the image shop-a builds. Building the same image twice at once fails.
+  shop-b:
+    image: rollback-shop:${SHOP_B_VERSION:-dev}
+    pull_policy: never
+    environment:
+      APP_VERSION: ${SHOP_B_VERSION:-dev}
+      LOG_FILE: /logs/b.log
+    volumes:
+      - shop-logs:/logs
+
+  rollback:
+    build: ./rollback
+    image: rollback-service:dev
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SHOP_LOG_DIR: /logs
+      PROXY_ADMIN_URL: http://proxy:2019
+      DB_FILE: /data/rollback.db
+    volumes:
+      - shop-logs:/logs:ro
+      - rollback-data:/data
+    ports:
+      - "8001:8001"
+
+volumes:
+  shop-logs:
+  rollback-data:
