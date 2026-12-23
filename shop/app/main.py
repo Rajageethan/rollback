@@ -61,7 +61,7 @@ def health() -> dict[str, str]:
 
 @app.get("/products")
 def list_products() -> list[dict]:
-    return list(PRODUCTS.values())
+    return sorted(PRODUCTS.values(), key=lambda product: product["price"])
 
 
 def _discount(quantity: int) -> int:
