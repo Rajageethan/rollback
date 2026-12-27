@@ -27,6 +27,12 @@ def test_order_total():
     assert response.json() == {"product": "Keyboard", "quantity": 2, "total": 2400}
 
 
+def test_each_item_sold_uses_a_serial_number():
+    before = len(main.SERIALS[2])
+    client.post("/orders", json={"product_id": 2, "quantity": 3})
+    assert len(main.SERIALS[2]) == before - 3
+
+
 @pytest.mark.parametrize(
     ("body", "status"),
     [
