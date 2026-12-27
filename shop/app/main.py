@@ -18,13 +18,6 @@ PRODUCTS = {
     3: {"id": 3, "name": "Headset", "price": 900},
 }
 
-# Serial numbers of the items in stock. Each item sold gets one.
-SERIALS = {
-    1: [f"KB-{n:03}" for n in range(60)],
-    2: [f"MS-{n:03}" for n in range(60)],
-    3: [f"HS-{n:03}" for n in range(60)],
-}
-
 
 class OrderRequest(BaseModel):
     product_id: int
@@ -72,8 +65,6 @@ def place_order(order: OrderRequest) -> Order:
     product = PRODUCTS.get(order.product_id)
     if product is None:
         raise HTTPException(status_code=404, detail="Product not found")
-    serials = [SERIALS[order.product_id].pop() for _ in range(order.quantity)]
-    logger.info("items sold", extra={"fields": {"serials": serials}})
     return Order(
         product=product["name"],
         quantity=order.quantity,
