@@ -14,7 +14,11 @@ def test_health_reports_version():
 
 
 def test_lists_products():
-    assert [p["name"] for p in client.get("/products").json()] == ["Keyboard", "Mouse"]
+    assert [p["name"] for p in client.get("/products").json()] == [
+        "Keyboard",
+        "Mouse",
+        "Headset",
+    ]
 
 
 def test_order_total():
