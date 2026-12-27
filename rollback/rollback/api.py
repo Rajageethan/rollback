@@ -4,7 +4,6 @@ import secrets
 from datetime import UTC, datetime
 from typing import Annotated
 
-import httpx2
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
@@ -83,8 +82,8 @@ def make_live(deployment_id: int) -> dict:
         now = datetime.now(UTC)
         try:
             proxy.switch_to(slot)
-        except httpx2.HTTPError as error:
-            raise HTTPException(502, "The proxy did not confirm the switch") from error
+        except OSError as error:
+            raise HTTPException(502, "Visitors could not be switched") from error
         db.go_live(deployment_id, now)
     return db.get_deployment(deployment_id)
 

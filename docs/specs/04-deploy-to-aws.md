@@ -86,7 +86,7 @@ Nothing watches the shop for the few seconds that takes.
 |---|---|
 | The shop, port 80 | Everyone |
 | Rollback's API, port 8001 | The server itself only |
-| The proxy's controls and the two shop ports | Other containers only, as now |
+| The two shop ports | Other containers only, as now |
 | A terminal on the server | The owner, in the AWS console (Session Manager) |
 
 - **GitHub's sign-in** works only for the `main` branch of this repo. It can run the deploy command
@@ -176,8 +176,6 @@ The README will have exact steps for each.
   they use the server's ID.
 - Changing the CloudFormation file later could replace the server, and its database with it. AWS
   shows this in a preview, so check that first.
-- After the server restarts, visitors can reach the idle shop for about 3 seconds, until Rollback
-  has started and points the proxy at the right one.
 - The Bedrock key must be renewed after 90 days. When it expires, rollbacks still work, but
   incidents don't name a commit.
 - If the server is down, the shop and Rollback are both down.

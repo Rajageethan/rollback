@@ -1,4 +1,3 @@
-import httpx2
 import pytest
 
 from rollback import db, proxy
@@ -10,12 +9,12 @@ class FakeShops:
 
     def __init__(self):
         self.live = "a"
-        self.proxy_down = False
+        self.switching_fails = False
         self.versions = {"a": "v1", "b": "v2"}  # None means the shop has stopped
 
     def live_slot(self):
-        if self.proxy_down:
-            raise httpx2.ConnectError("proxy is down")
+        if self.switching_fails:
+            raise OSError("can't use the live slot file")
         return self.live
 
     def switch_to(self, slot):

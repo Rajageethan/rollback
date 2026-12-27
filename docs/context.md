@@ -45,7 +45,7 @@ Never invent or estimate these numbers. They come only from real runs.
 | One EC2 server with Docker | AWS is only for hosting. Lambda, SQS and DynamoDB were considered and dropped as unneeded |
 | Shop and Rollback in separate containers | Rollback must keep working when the shop crashes |
 | Roll back by switching traffic between two running shops | Nearly instant, and Rollback needs no access to Docker |
-| Caddy as the proxy | It switches with one web request, so no Docker access or shared files are needed |
+| Caddy as the proxy, reading a small file that says which shop is live | Switching needs no Docker access and no reload. Until 27 December we changed Caddy's settings instead, which dropped a visitor now and then |
 | Test AI-written fixes in GitHub Actions | That code stays away from the server and its secrets |
 | SQLite, not Postgres | One service writes to it, so one file is enough |
 | Agents are plain functions, not LangGraph | Each agent is one LLM call, and SQLite already saves the progress |
@@ -98,8 +98,8 @@ Works, with passing tests:
 
 Works when run in Docker on the owner's PC (checked 23 December 2026):
 
-- Two shop versions behind a Caddy proxy. Six switches under steady load lost none of 4,515
-  requests.
+- Two shop versions behind a Caddy proxy. 120 quick switches under heavy load lost none of 13,004
+  visits, and an automatic rollback lost none of 13,804 (checked 27 December 2026).
 - Memory after that test: about 45 MB for each shop, 45 MB for Rollback and 18 MB for the proxy.
   Rollback still uses about 48 MB with the Investigator.
 - Automatic rollback. A version whose orders crash was rolled back in about 4 seconds, and a

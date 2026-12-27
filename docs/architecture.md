@@ -108,6 +108,7 @@ again.
 | Choice | Picked | Not picked |
 |---|---|---|
 | Going back to the old version | Switch traffic between two running shops (blue-green). Nearly instant, no Docker access | A helper service that restarts containers: one more service, and downtime. The Docker socket: gives Rollback control of the whole server |
+| Telling the proxy which shop is live | A small file that the proxy reads on every visit, so nothing restarts | Changing the proxy's settings while it runs: it reloads, and drops visitors who arrive at that moment |
 | Testing AI-written fixes | GitHub Actions. Separate from the server and its secrets | A temporary container on the server: faster, but needs Docker access and runs AI code beside the live shop |
 | Database | SQLite. One service writes to it, so one file is enough | Postgres: one more container, and nothing this app needs |
 
@@ -127,6 +128,8 @@ One JSON object per line: `time`, `level`, `version`, `message`, `method`, `path
 - Errors only appear when the shop has visitors, so demos and measurements need a small
   script that sends requests.
 - It can only go back one version.
+- If the file that says which shop is live is lost, visitors get an error until Rollback writes it
+  again, within a few seconds.
 
 ## Decided later, in each step's spec
 

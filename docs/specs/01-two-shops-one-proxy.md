@@ -1,6 +1,33 @@
 # 1: Two shops, one proxy
 
-**Status:** approved by the owner and built, 23 December 2026
+**Status:** approved by the owner and built, 23 December 2026. The way of switching was changed
+on 27 December 2026. Where the text below differs, the next section is right.
+
+## Changed on 27 December 2026: switching with a small file
+
+**The problem.** On the real server, one visit got no answer at the moment of a rollback. Changing
+Caddy's settings makes it reload: for a moment the old copy still accepts visitors, then hangs up
+on them. No Caddy setting avoids this.
+
+**The change.** Rollback writes `a` or `b` into `/live/slot`, a file in a small volume shared with
+the proxy. Caddy reads it on every visit, so nothing reloads.
+
+| Way of switching | Switches | Visits lost |
+|---|---|---|
+| Changing Caddy's settings | 185 | 161 of about 18,200 |
+| The small file | 120 | 0 of 13,004 |
+
+Both were measured in Docker on the owner's PC, with far more visits and switches than normal. An
+automatic rollback under the same traffic also lost none, of 13,804.
+
+- `live_slot()` and `switch_to()` read and write the file. They no longer talk to the proxy.
+- Caddy's admin port is off. Before, either shop could have used it to redirect visitors.
+- The proxy can only read the file, and the shops can't see it.
+- The live shop is remembered when the proxy restarts.
+- If the file is missing or damaged, visitors get an error until the watcher writes it again,
+  within a few seconds. Before the first deploy the watcher does nothing, so the file then has to
+  be fixed by hand.
+- After changing `proxy/caddy.json`, restart the proxy. Visitors are cut off while it restarts.
 
 ## Goal
 

@@ -233,20 +233,21 @@ def test_never_switches_back_and_forth(two_versions, tmp_path):
     assert incident["status"] == "needs_owner"
 
 
-def test_rollback_is_retried_until_the_proxy_answers(two_versions, tmp_path):
+def test_rollback_is_retried_until_the_switch_works(two_versions, tmp_path):
     watcher = Watcher()
-    two_versions.proxy_down = True
+    two_versions.switching_fails = True
     write_log(tmp_path, "b", *crashes("v2", 5))
     watcher.check(after(6))
     assert two_versions.live == "b"
     assert db.live_deployment()["version"] == "v1"
-    two_versions.proxy_down = False
+    two_versions.switching_fails = False
     watcher.check(after(8))
     assert two_versions.live == "a"
 
 
-def test_restarted_proxy_is_put_back(two_versions):
-    two_versions.live = "a"
+@pytest.mark.parametrize("wrong", ["a", None, ""])
+def test_wrong_or_missing_live_slot_is_put_back(two_versions, wrong):
+    two_versions.live = wrong
     Watcher().check(after(2))
     assert two_versions.live == "b"
 

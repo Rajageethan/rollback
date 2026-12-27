@@ -1,6 +1,5 @@
 from datetime import UTC, datetime
 
-import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -104,12 +103,12 @@ def test_stopped_or_wrong_shop_does_not_go_live(client, shops, v1_good, running)
     assert shops.live == "a"
 
 
-def test_silent_proxy_during_a_deploy_saves_nothing(client, shops, v1_good):
+def test_failed_switch_during_a_deploy_saves_nothing(client, shops, v1_good):
     start(client, "v2")
-    shops.proxy_down = True
+    shops.switching_fails = True
     assert ready(client, 2).status_code == 502
     assert db.live_deployment()["version"] == "v1"
-    shops.proxy_down = False
+    shops.switching_fails = False
     assert ready(client, 2).status_code == 200
 
 
@@ -124,14 +123,14 @@ def test_crash_after_the_switch_ends_on_the_old_version(client, shops, v1_good, 
     assert shops.live == "a"
 
 
-def test_late_switch_after_a_timeout_is_undone(client, shops, v1_good, monkeypatch):
-    def slow_switch(slot):
+def test_switch_that_worked_but_reported_an_error_is_undone(client, shops, v1_good, monkeypatch):
+    def odd_switch(slot):
         shops.live = slot
-        raise httpx2.ReadTimeout("too slow")
+        raise OSError("disk error")
 
     start(client, "v2")
     with monkeypatch.context() as patch:
-        patch.setattr(proxy, "switch_to", slow_switch)
+        patch.setattr(proxy, "switch_to", odd_switch)
         assert ready(client, 2).status_code == 502
     Watcher().check()
     assert shops.live == "a"

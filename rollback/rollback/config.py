@@ -8,7 +8,8 @@ class Settings(BaseSettings):
 
     # Each shop slot writes its own file here: a.log and b.log.
     shop_log_dir: Path = Path("../logs")
-    proxy_admin_url: str = "http://proxy:2019"
+    # Holds "a" or "b". The proxy reads it on every visit, see proxy/caddy.json.
+    live_slot_file: Path = Path("/live/slot")
     db_file: Path = Path("rollback.db")
 
     # Sent as "Authorization: Bearer <key>". An empty key refuses everyone.

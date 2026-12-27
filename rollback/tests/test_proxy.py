@@ -1,82 +1,94 @@
 import json
+from pathlib import Path
 
 import httpx2
 import pytest
 
 from rollback import proxy
-
-
-class FakeNetwork:
-    """Stands in for the proxy's admin port and both shops."""
-
-    def __init__(self):
-        self.live = "shop-a:8000"
-        self.shop_status = 200
-        self.proxy_error = None
-        self.switch_requests = []
-
-    def __call__(self, request: httpx2.Request) -> httpx2.Response:
-        if request.url.path == "/health":
-            return httpx2.Response(self.shop_status)
-        assert str(request.url) == "http://proxy:2019/id/shop/upstreams"
-        if self.proxy_error:
-            raise self.proxy_error
-        if request.method == "PATCH":
-            self.switch_requests.append(json.loads(request.content))
-            self.live = self.switch_requests[-1][0]["dial"]
-            return httpx2.Response(200)
-        return httpx2.Response(200, json=[{"dial": self.live}])
+from rollback.config import Settings, settings
 
 
 @pytest.fixture
-def network(monkeypatch):
-    fake = FakeNetwork()
-    monkeypatch.setattr(proxy, "client", httpx2.Client(transport=httpx2.MockTransport(fake)))
-    return fake
+def live_file(monkeypatch, tmp_path):
+    file = tmp_path / "slot"
+    file.write_text("a")
+    monkeypatch.setattr(settings, "live_slot_file", file)
+    return file
+
+
+@pytest.fixture
+def shop_replies(monkeypatch):
+    """Sets the status both shops answer /health with."""
+
+    def set_status(status):
+        transport = httpx2.MockTransport(lambda request: httpx2.Response(status))
+        monkeypatch.setattr(proxy, "client", httpx2.Client(transport=transport))
+
+    set_status(200)
+    return set_status
+
+
+def test_proxy_settings_match_the_code():
+    config = json.loads((Path(__file__).parents[2] / "proxy" / "caddy.json").read_text())
+    file = Settings.model_fields["live_slot_file"].default.as_posix()
+    [route] = config["apps"]["http"]["servers"]["visitors"]["routes"]
+    assert route["handle"][0]["upstreams"] == [{"dial": f"shop-{{file.{file}}}:8000"}]
+    # Changing the proxy's settings while it runs makes it reload, which drops new visitors.
+    assert config["admin"] == {"disabled": True}
 
 
 @pytest.mark.parametrize("slot", ["a", "b"])
-def test_live_slot(network, slot):
-    network.live = f"shop-{slot}:8000"
+def test_switch_writes_only_the_slot(live_file, slot):
+    proxy.switch_to(slot)
+    assert live_file.read_bytes() == slot.encode()  # a stray space would break the address
     assert proxy.live_slot() == slot
 
 
-@pytest.mark.parametrize("slot", ["a", "b"])
-def test_switch_sends_the_new_address(network, slot):
-    proxy.switch_to(slot)
-    assert network.switch_requests == [[{"dial": f"shop-{slot}:8000"}]]
+def test_failed_switch_leaves_visitors_where_they_were(live_file, monkeypatch):
+    def full_disk(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_text", full_disk)
+    with pytest.raises(OSError):
+        proxy.switch_to("b")
+    assert proxy.live_slot() == "a"
 
 
-def test_command_shows_the_live_slot(network, capsys):
+def test_missing_file_can_be_put_back(live_file):
+    live_file.unlink()
+    assert proxy.live_slot() is None
+    proxy.switch_to("b")
+    assert proxy.live_slot() == "b"
+
+
+def test_command_shows_the_live_slot(live_file, capsys):
     proxy.main([])
     assert capsys.readouterr().out == "a\n"
-    assert network.switch_requests == []
 
 
-def test_command_switches_and_shows_the_new_slot(network, capsys):
+def test_command_switches_and_shows_the_new_slot(live_file, shop_replies, capsys):
     proxy.main(["b"])
     assert capsys.readouterr().out == "b\n"
 
 
-def test_command_refuses_an_unknown_slot(network):
+def test_command_refuses_an_unknown_slot(live_file):
     with pytest.raises(SystemExit) as error:
         proxy.main(["c"])
     assert error.value.code != 0
-    assert network.switch_requests == []
+    assert proxy.live_slot() == "a"
 
 
-def test_command_refuses_an_unhealthy_shop(network):
-    network.shop_status = 500
+def test_command_refuses_an_unhealthy_shop(live_file, shop_replies):
+    shop_replies(500)
     with pytest.raises(SystemExit, match="shop-b is not healthy"):
         proxy.main(["b"])
-    assert network.switch_requests == []
+    assert proxy.live_slot() == "a"
 
 
-def test_command_reports_a_silent_proxy(network):
-    network.proxy_error = httpx2.ConnectTimeout("no answer")
-    with pytest.raises(SystemExit, match="see which shop is live"):
+def test_command_reports_a_failed_switch(live_file, shop_replies, monkeypatch):
+    monkeypatch.setattr(settings, "live_slot_file", live_file.parent / "no-folder" / "slot")
+    with pytest.raises(SystemExit, match="Visitors were not switched"):
         proxy.main(["b"])
-    assert network.switch_requests == []
 
 
 def test_requests_give_up_after_five_seconds():

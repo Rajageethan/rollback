@@ -11,7 +11,7 @@ services:
     command: caddy run --config /etc/caddy/caddy.json
     volumes:
       - ./proxy/caddy.json:/etc/caddy/caddy.json:ro
-    # Never publish 2019: anyone who can reach it controls where visitors go.
+      - live-slot:/live:ro
     ports:
       - "${PROXY_PORT:-8000}:8000"
 
@@ -45,11 +45,11 @@ services:
         required: false
     environment:
       SHOP_LOG_DIR: /logs
-      PROXY_ADMIN_URL: http://proxy:2019
       DB_FILE: /data/rollback.db
     volumes:
       - shop-logs:/logs:ro
       - rollback-data:/data
+      - live-slot:/live
     # Only this machine may reach the API. On the server that is the deploy script and the owner.
     ports:
       - "127.0.0.1:8001:8001"
@@ -57,3 +57,4 @@ services:
 volumes:
   shop-logs:
   rollback-data:
+  live-slot: # one small file that says which shop is live

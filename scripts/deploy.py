@@ -52,7 +52,7 @@ def make_live(deployment_id: int) -> None:
         status, reply = ask_rollback(f"/deployments/{deployment_id}/ready")
         if status == 200:
             return
-        # 502 means the shop is still starting, or the proxy did not answer.
+        # 502 means the shop is still starting, or visitors could not be switched.
         if status != 502 or time.monotonic() > give_up_at:
             raise DeployFailed(f"The new version did not go live: {reply['detail']}")
         time.sleep(SECONDS_BETWEEN_TRIES)

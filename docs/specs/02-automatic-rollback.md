@@ -24,8 +24,8 @@ version to watch.
 
 **Watching, every 2 seconds**
 
-- Point the proxy at the slot SQLite says is live. This also fixes a restarted proxy, or one
-  that switched late.
+- Send visitors to the slot SQLite says is live. This also fixes a switch that failed, and a live
+  slot file that is missing or wrong.
 - Count the live version's requests and errors, and check its health.
 - Ask `decide()` what to do, using the table in the design.
 
@@ -67,8 +67,8 @@ A missing or wrong key gets 401. If a key is not set, its endpoints refuse every
 
 | Problem | Result |
 |---|---|
-| Proxy doesn't answer during a deploy | 502, nothing saved |
-| Proxy doesn't answer during a rollback | Rollback is saved, and the switch is retried every pass |
+| Switching fails during a deploy | 502, nothing saved |
+| Switching fails during a rollback | Rollback is saved, and the switch is retried every pass |
 | Rollback service restarts | Carries on from SQLite and the log files |
 | New shop is unhealthy or is the wrong version | 502, visitors stay where they are |
 | Incident open, or live version still being watched | 409 with the reason |
@@ -115,7 +115,7 @@ No new packages. The shop's code does not change.
 3. Repeat with a `v2` that stops completely. Health checks catch it, though its log is silent.
 4. A deploy during the incident is refused. After the owner closes it, a deploy works.
 5. Restart the Rollback container during a watch period. It still rolls back.
-6. Restart the proxy while `shop-b` is live. Visitors return to `shop-b` within a few seconds.
+6. Restart the proxy while `shop-b` is live. Visitors still reach `shop-b`.
 
 ## Known limits
 

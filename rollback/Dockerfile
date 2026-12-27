@@ -7,7 +7,9 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-cache --compile-bytecode
 
 COPY rollback ./rollback
-RUN useradd --create-home runner && mkdir /logs /data && chown runner /logs /data
+# A new, empty /live volume starts with this file, so visitors reach shop-a before the first deploy.
+RUN useradd --create-home runner && mkdir /logs /data /live && printf a > /live/slot \
+    && chown -R runner /logs /data /live
 USER runner
 
 ENV PATH="/srv/.venv/bin:$PATH"

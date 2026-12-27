@@ -95,8 +95,8 @@ class Watcher:
                 proxy.switch_to(slot)
                 logger.warning("Visitors switched to shop-%s", slot)
         except Exception as error:
-            # A broken proxy must not stop us noticing a broken shop.
-            logger.warning("The proxy did not answer. Trying again soon: %r", error)
+            # A failed switch must not stop us noticing a broken shop.
+            logger.warning("Visitors could not be switched. Trying again soon: %r", error)
 
     def _read_log(self, live: dict, now: datetime) -> None:
         for entry in self.log.read_new():
